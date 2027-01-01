@@ -1,11 +1,11 @@
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 
 app = FastAPI(title="CareerConnect Phase 1 Test Application")
 
 
 @app.get("/test-form", response_class=HTMLResponse)
-async def test_form(request: Request):
+async def test_form():
     return """
 <!doctype html>
 <html lang="en">

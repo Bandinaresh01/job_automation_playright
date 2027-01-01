@@ -1,3 +1,4 @@
+import pymupdf
 import asyncio
 from pathlib import Path
 
@@ -9,7 +10,12 @@ PROFILE_DIRECTORY = Path.cwd() / "data" / "browser_profile"
 
 
 async def main():
-    resume = Path.cwd() / "tests" / "fixtures" / "sample_resume.pdf"
+    resume = Path.cwd() / "data" / "resumes" / "synthetic.pdf"
+    resume.parent.mkdir(parents=True, exist_ok=True)
+    if not resume.exists():
+        with pymupdf.open() as pdf:
+            pdf.new_page().insert_text((40, 70), "Synthetic upload test")
+            pdf.save(resume)
     candidate = CandidateProfile(
         full_name="Test Candidate",
         email="candidate@example.com",

@@ -20,7 +20,7 @@ FastAPI test form <-> Playwright adapter -> persistent local browser profile
 Verified confirmation / review status
 ```
 
-Later phases will add SQLite, real resume/PDF generation, ATS adapters, AI form mapping, discovery, queue workers, and a React dashboard. The candidate profile will be the approved source of truth.
+Later phases will add real resume/PDF generation, ATS adapters, AI form mapping, discovery, queue workers, and a React dashboard. The candidate profile will be the approved source of truth.
 
 ## Windows setup
 
@@ -39,7 +39,7 @@ If PowerShell blocks activation:
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
-## Run Phase 1 tests
+## Run both test suites
 
 ```powershell
 python -m pytest -q
@@ -69,3 +69,26 @@ The POC opens a headed Chromium window and stops at `READY_TO_SUBMIT`. It does n
 - No passwords or cookies are stored in source code.
 - Review mode is the default; submission requires explicit `authorized_submit=True`.
 - A confirmation is never inferred from a clicked button. The POC only reports `SUBMITTED` after a visible confirmation and confirmation ID are read.
+
+## Phase 2 • Verified profile and Windows integration
+
+Use the existing activated Python 3.12 environment in the project root.
+
+```powershell
+git fetch origin
+git switch --track origin/windows-profile
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+python -m pytest -q
+python -m uvicorn phase2.server:create_app --factory --host 127.0.0.1 --port 8765 --no-access-log
+```
+
+Open http://127.0.0.1:8765/ and import your PDF and optional template. Check extracted details including phone and location, verify and save. Stop the server with Ctrl+C, then run
+
+```powershell
+python -m careerconnect.review
+```
+
+The latest verified SQLite revision supplies the four contact fields and matching original PDF to the Windows Playwright engine. It fills the bundled form offline in a temporary browser profile with Submit disabled, closes automatically and prints READY_TO_SUBMIT. This is a local check only. No employer connection or tailored PDF generation occurs. The older phase1_poc.py demo uses synthetic details.
+
+See [profile storage and privacy](phase2/README.md). Nine tests passed on Linux with Python 3.12 and system Chromium, including two original Windows project scenarios, six profile tests and one combined review. Windows execution remains to be checked.

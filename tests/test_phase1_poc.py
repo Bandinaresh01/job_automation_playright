@@ -1,5 +1,5 @@
 import asyncio
-import shutil
+import pymupdf
 import socket
 import subprocess
 import sys
@@ -14,39 +14,23 @@ from careerconnect.models import CandidateProfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE_RESUME = ROOT / "tests" / "fixtures" / "sample_resume.pdf"
-
-
 def get_free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
 
 
-def ensure_pdf_fixture():
-    existing_resume = Path.home() / "Documents" / "onedrive" / "Documents" / "naresh_resume.pdf"
-    if existing_resume.is_file():
-        shutil.copy2(existing_resume, FIXTURE_RESUME)
-        return
-
-    existing_resume = Path.home() / "Documents" / "naresh_resume.pdf"
-    if existing_resume.is_file():
-        shutil.copy2(existing_resume, FIXTURE_RESUME)
-        return
-
-    # Minimal valid PDF used only for upload mechanics when no existing resume is present.
-    FIXTURE_RESUME.parent.mkdir(parents=True, exist_ok=True)
-    FIXTURE_RESUME.write_bytes(
-        b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n"
-        b"xref\n0 4\n0000000000 65535 f \ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n"
-    )
+@pytest.fixture
+def resume(tmp_path):
+    path = tmp_path / "sample_resume.pdf"
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((40, 70), "Synthetic upload test")
+        pdf.save(path)
+    return path
 
 
 @pytest.fixture(scope="session")
 def test_server():
-    ensure_pdf_fixture()
     port = get_free_port()
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "careerconnect.test_app:app", "--host", "127.0.0.1", "--port", str(port)],
@@ -72,19 +56,19 @@ def test_server():
     process.wait(timeout=10)
 
 
-def test_phase1_review_mode_prepares_but_does_not_submit(test_server):
+def test_phase1_review_mode_prepares_but_does_not_submit(test_server, resume, tmp_path):
     candidate = CandidateProfile(
         full_name="Test Candidate",
         email="candidate@example.com",
         phone="+1-555-0100",
         location="Test City",
     )
-    engine = PhaseOneApplicationEngine(ROOT / "data" / "browser_profile")
+    engine = PhaseOneApplicationEngine(tmp_path / "browser")
 
     result = asyncio.run(engine.prepare_application(
         test_server,
         candidate,
-        FIXTURE_RESUME,
+        resume,
         authorized_submit=False,
         headless=True,
     ))
@@ -95,19 +79,19 @@ def test_phase1_review_mode_prepares_but_does_not_submit(test_server):
     assert result.uploaded_resume == "sample_resume.pdf"
 
 
-def test_phase1_authorized_submit_verifies_confirmation(test_server):
+def test_phase1_authorized_submit_verifies_confirmation(test_server, resume, tmp_path):
     candidate = CandidateProfile(
         full_name="Test Candidate",
         email="candidate@example.com",
         phone="+1-555-0100",
         location="Test City",
     )
-    engine = PhaseOneApplicationEngine(ROOT / "data" / "browser_profile")
+    engine = PhaseOneApplicationEngine(tmp_path / "browser")
 
     result = asyncio.run(engine.prepare_application(
         test_server,
         candidate,
-        FIXTURE_RESUME,
+        resume,
         authorized_submit=True,
         headless=True,
     ))
@@ -115,3 +99,27 @@ def test_phase1_authorized_submit_verifies_confirmation(test_server):
     assert result.status == "SUBMITTED"
     assert result.confirmation_id == "CC-TEST-0001"
     assert "Application submitted" in result.confirmation_text
+
+
+def test_verified_review(tmp_path, resume):
+    from careerconnect.review import review
+    from phase2.profile import Candidate
+    from phase2.store import Store
+
+    store = Store(tmp_path / "candidate.sqlite3")
+    facts = Candidate(full_name="Example User", email="user@example.com")
+    store.save(0, facts, upload={"pdf": resume.read_bytes(), "source": "Synthetic"})
+    with pytest.raises(ValueError, match="Verify"):
+        asyncio.run(review(tmp_path))
+    store.save(1, facts, verified=True)
+    with pytest.raises(ValueError, match="phone"):
+        asyncio.run(review(tmp_path))
+    facts.phone = "+1-555-0100"
+    facts.location = "Test City"
+    store.save(2, facts, verified=True)
+    result = asyncio.run(review(tmp_path))
+    assert result.status == "READY_TO_SUBMIT"
+    assert result.url == "about:blank"
+    assert result.confirmation_id is None
+    assert result.uploaded_resume == "master.pdf"
+    assert not list(tmp_path.rglob("master.pdf"))

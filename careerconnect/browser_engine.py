@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from playwright.async_api import async_playwright
@@ -19,7 +20,10 @@ class PhaseOneApplicationEngine:
         *,
         authorized_submit: bool = False,
         headless: bool = True,
+        offline_review: bool = False,
     ) -> FillResult:
+        if offline_review and authorized_submit:
+            raise ValueError("Offline profile review cannot submit")
         if not resume_path.is_file():
             raise FileNotFoundError(f"Resume not found: {resume_path}")
 
@@ -30,10 +34,18 @@ class PhaseOneApplicationEngine:
                 str(self.profile_directory),
                 headless=headless,
                 accept_downloads=True,
+                executable_path=os.getenv("CC_CHROMIUM"),
+                service_workers="block",
+                offline=offline_review,
             )
             page = context.pages[0] if context.pages else await context.new_page()
 
-            await page.goto(application_url, wait_until="networkidle")
+            if offline_review:
+                from .test_app import test_form
+                await page.set_content(await test_form())
+                await page.locator("#submit-button").evaluate("b => b.disabled = true")
+            else:
+                await page.goto(application_url, wait_until="networkidle")
 
             await page.locator("#full-name").fill(candidate.full_name)
             await page.locator("#email").fill(str(candidate.email))
@@ -48,7 +60,10 @@ class PhaseOneApplicationEngine:
                 await page.locator("#confirmation").wait_for(state="visible")
                 confirmation_id = await page.locator("#confirmation-id").inner_text()
                 confirmation_text = await page.locator("#confirmation").inner_text()
-                status = "SUBMITTED"
+                status = (
+                    "SUBMITTED" if confirmation_id.strip() and "Application submitted" in confirmation_text
+                    else "SUBMISSION_UNKNOWN"
+                )
             else:
                 confirmation_id = None
                 confirmation_text = None

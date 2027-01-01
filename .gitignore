@@ -24,3 +24,8 @@ tests/fixtures/*.pdf
 private/
 *.pdf
 *.sqlite3
+
+*.sqlite*
+*.tex
+.env.*
+*.xlsx
