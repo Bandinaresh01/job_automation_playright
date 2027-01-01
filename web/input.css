@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+body {
+  background: #f6f7f4;
+  color: #192f2b;
+  font:
+    14px/1.5 "Segoe UI",
+    Arial,
+    sans-serif;
+}
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white border border-gray-200 font-medium hover:bg-gray-100 transition;
+  }
+  .primary {
+    @apply bg-[#116553] text-white border-transparent hover:bg-emerald-900;
+  }
+  .card {
+    @apply bg-white rounded-2xl border border-[#e1e6e1] p-5;
+  }
+  .row {
+    @apply flex flex-wrap items-center gap-3;
+  }
+  .field {
+    @apply border border-gray-200 rounded-lg py-2 px-3 bg-white min-w-0 max-w-full;
+  }
+}
+h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.4px;
+}
+small {
+  color: #61756d;
+  font-size: 12px;
+}
+button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}

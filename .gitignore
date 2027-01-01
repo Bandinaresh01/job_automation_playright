@@ -29,3 +29,10 @@ private/
 *.tex
 .env.*
 *.xlsx
+node_modules/
+permissions.json
+confirmation-*.png
+*.sqlite3*
+*.xlsx
+*.jsonl
+*.log
