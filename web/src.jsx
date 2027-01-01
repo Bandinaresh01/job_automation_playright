@@ -106,8 +106,8 @@ function App() {
             ? v.added +
               " added · " +
               v.duplicates +
-              " duplicates · invalid rows " +
-              (v.invalid_rows.join(", ") || "none")
+              " duplicates · " + v.invalid_rows.length + " invalid. " +
+              Object.entries(v.issues || {}).map(([reason, rows])=>reason+" (rows "+rows.slice(0,5).join(", ")+(rows.length>5?" … +"+(rows.length-5):"") +")").join(" · ")
             : v.message ||
               (v.changed != null ? v.changed + " updated" : "Saved"),
       );
@@ -313,13 +313,14 @@ function App() {
           <div className="grid gap-5 mb-5">
             <div className="card">
               <h2>Import tracker</h2>
+              <p className="mt-2">First sheet · company, title, job_id, url (HTTPS), description</p>
+              {d.worker==="running" && <p>Pause the worker to import and review your jobs.</p>}
               <div className="row mt-4">
                 <input
                   type="file"
                   accept=".xlsx"
-                  onChange={(e) =>
-                    e.target.files[0] && act("import", e.target.files[0])
-                  }
+                  disabled={busy || d.worker==="running"}
+                  onChange={e=>{const file=e.target.files[0]; e.target.value=""; if(file)act("import",file)}}
                 />
                 <a className="btn" href="/excel/template">
                   Blank template

@@ -89,6 +89,9 @@ def create_app(directory=None):
                         for k, v in form.items()
                         if k not in {"token", "revision", "approve"}
                     }
+                    values.setdefault(
+                        "achievements", current.fields.get("achievements", "")
+                    )
                     if set(values) != set(Candidate.model_fields):
                         raise ValueError("Incomplete form.")
                     candidate = Candidate(**values)

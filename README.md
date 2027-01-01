@@ -162,7 +162,7 @@ See [profile storage and privacy](phase2/README.md).
 Excel → validated HTTPS postings → SQLite unique employer/requisition and normalized URL → atomic claim. The dashboard exports blank headers. Required columns are company, title, job_id, description and url. Use text IDs. Recovery pauses unfinished work and quarantines uncertain submissions. Run python -m pytest tests/test_jobs.py.
 
 ## Phase 4 • Tailoring
-Full description → grouped sentences and skill overlap → verified lines sorted by relevance → JSON and a one-page PDF in the local data folder. Original files remain immutable. Install TeX Live with pdflatex, geometry and T1 fonts on PATH. Only the audited layout in careerconnect/resume.py is executable. Other templates stop for review. The score measures profile skill overlap, not eligibility. Check dates and grouped lines before use.
+Full description → grouped sentences and skill overlap → verified lines sorted by relevance → JSON and a one-page PDF in the local data folder. Original files remain immutable. Install TeX Live with pdflatex, geometry and T1 fonts on PATH. Only the audited layouts in careerconnect/resume.py are executable. Other templates stop for review. The score measures profile skill overlap, not eligibility. Check dates and grouped lines before use.
 
 ## Phase 5 • Employer forms
 Adapter selection uses the hostname. Each adapter checks availability, authentication and duplicate notices before using native fields. Unsupported controls stop for review. Next buttons must be non-submit buttons. Confirmation requires an explicit visible message. Run python -m pytest tests/test_ats.py. These are synthetic DOM tests only.
@@ -175,3 +175,9 @@ Run python -m uvicorn careerconnect.dashboard:create --factory --host 127.0.0.1 
 
 ## Phase 8 • Public sources and optional contact
 Enter an employer's documented board slug for Greenhouse, Lever or Ashby. Use only permitted public feeds. Check the returned company, full description, date and URL manually. Some feeds expose only a board slug or timestamp. Test with python -m pytest tests/test_sources.py. Set CC_GMAIL_TOKEN to a short-lived Gmail OAuth access token with gmail.compose only on your local machine. Configure recruiter_domain per posting, verify the employer and enter its HTTPS page containing the public email. The app creates one draft per job. Review and send in Gmail, or individually confirm the reviewed draft with python -m careerconnect.sources. Uncertain outreach locks further attempts. No bulk sends.
+
+## Troubleshooting Excel and compact A4 imports
+
+Pause before uploading a tracker. Use the first sheet and put headers within its first 15 rows. Required fields are company, title, job_id, url and description. The importer recognizes common aliases such as Company Name, Job Role, Req ID, Apply Link and Job Description (JD). Native Excel hyperlinks are supported. Use a complete HTTPS application URL and a real job description. Do not fill missing IDs with invented numbers. The banner groups problems by field and lists example spreadsheet row numbers. Correct those cells and select the same workbook again.
+
+For the supported 10pt A4 layout, import the original PDF together with the matching .tex file. The app recognizes the preamble and uses a built-in format with the same margins, header and section rules. The uploaded body is never executed or used as qualification evidence. The PDF supplies draft facts, including suggested header links, location and achievements. Review the fields. Reimporting creates a fresh draft and resets preferences. Save a verified revision before trying a single posting. Check that lmodern, microtype, titlesec, enumitem, tabularx and hyperref are installed in TeX Live.

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -75,6 +76,34 @@ TEX = r"""\documentclass[10pt]{article}
 \end{document}"""
 
 
+COMPACT_SIGNATURE = "7d2aeecaf8e5282a93149399a89f109cd4d61aaa8fd740abf1d83c9a198f2df6"
+COMPACT = r"""\documentclass[10pt,a4paper]{article}
+\usepackage[top=0.42in,bottom=0.42in,left=0.55in,right=0.55in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,titlesec,enumitem,tabularx}
+\usepackage[hidelinks]{hyperref}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\setlength{\tabcolsep}{0pt}
+\setlength{\emergencystretch}{2em}
+\urlstyle{same}
+\titleformat{\section}
+{\normalsize\bfseries}
+{}{0pt}{}
+[\titlerule]
+\titlespacing*{\section}{0pt}{5pt}{2.5pt}
+\setlist[itemize]{
+    leftmargin=13pt,
+    itemsep=1.2pt,
+    topsep=1.5pt,
+    parsep=0pt,
+    partopsep=0pt
+}
+\begin{document}
+\small"""
+
+
 def escape(x):
     table = dict(
         zip(
@@ -124,7 +153,11 @@ def generate(store, q, row, job):
         layout = m.template.decode("utf-8-sig").strip()
         # Only locally reviewed layouts are executable. Never execute uploaded code.
         layout = layout.replace("\r\n", "\n")
-        if layout != TEX:
+        prefix, marker, _ = layout.partition("\\begin{document}\n\\small\n")
+        signature = hashlib.sha256((prefix + marker.rstrip()).encode()).hexdigest()
+        if marker and signature == COMPACT_SIGNATURE:
+            layout = COMPACT
+        elif layout != TEX:
             from .ats import Review
 
             raise Review(
@@ -138,6 +171,7 @@ def generate(store, q, row, job):
         "internships",
         "employment_history",
         "projects",
+        "achievements",
         "certifications",
     ]:
         values = [
@@ -186,7 +220,20 @@ def generate(store, q, row, job):
             + r"}\par "
             + r"\par ".join([escape(v).replace("\n", r"\par ") for v in items])
         )
-    tex = Environment(undefined=StrictUndefined).from_string(layout).render(body=body)
+    if layout == COMPACT:
+        body = compact_body(c, summary, sections, job)
+        # Keep LaTeX braces out of the Jinja parser.
+        tex = (
+            COMPACT
+            + "\n"
+            + Environment(undefined=StrictUndefined)
+            .from_string(r"{{ body }}\end{document}")
+            .render(body=body)
+        )
+    else:
+        tex = (
+            Environment(undefined=StrictUndefined).from_string(layout).render(body=body)
+        )
     folder = q.path.parent / "resumes" / uuid4().hex
     folder.mkdir(parents=True)
     clean = lambda x: re.sub("[^a-zA-Z0-9-]+", "", x)[:36] or "Job"
@@ -194,6 +241,19 @@ def generate(store, q, row, job):
         "Naresh_" + "_".join(map(clean, [job.company, job.title, job.job_id])) + ".pdf"
     )
     facts = dict(header=header, sections=sections, revision=m.revision)
+    data = compile_pdf(tex, c)
+    path.write_bytes(data)
+    path.with_suffix(".json").write_text(json.dumps(facts), encoding="utf8")
+    with q.db() as db:
+        db.execute(
+            "insert into resumes values(?,?,?,?)",
+            (row["id"], m.revision, str(path), json.dumps(facts)),
+        )
+    q.update(row["id"], "RESUME_GENERATED", resume=str(path))
+    return path, c, m.revision
+
+
+def compile_pdf(tex, c):
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp)
         (p / "cv.tex").write_text(tex, encoding="utf8")
@@ -224,12 +284,95 @@ def generate(store, q, row, job):
                 )
             ):
                 raise ValueError("Review PDF fit or extraction")
-        path.write_bytes(data)
-    path.with_suffix(".json").write_text(json.dumps(facts), encoding="utf8")
-    with q.db() as db:
-        db.execute(
-            "insert into resumes values(?,?,?,?)",
-            (row["id"], m.revision, str(path), json.dumps(facts)),
+        return data
+
+
+def compact_body(c, summary, sections, job):
+    """Render only reviewed candidate fields, never the uploaded document body."""
+    from urllib.parse import urlsplit
+
+    contact = r" \;|\; ".join(escape(v) for v in [c.location, c.phone, c.email] if v)
+    out = [
+        r"\begin{center}{\LARGE\textbf{" + escape(c.full_name) + r"}}\\[3pt]",
+        contact,
+    ]
+    links = []
+    for url in c.professional_urls.splitlines():
+        if not url.strip():
+            continue
+        host = urlsplit(url.strip()).hostname or ""
+        label = {
+            "linkedin.com": "LinkedIn",
+            "github.com": "GitHub",
+            "leetcode.com": "LeetCode",
+        }.get(host.removeprefix("www."), host)
+        links.append(r"\href{" + escape(url.strip()) + "}{" + escape(label) + "}")
+    if links:
+        out.append(r"\\[2pt]" + r" \;|\; ".join(links))
+    out.extend(
+        [
+            r"\end{center}\vspace{-6pt}",
+            r"\section{Professional Summary}",
+            escape(summary),
+        ]
+    )
+    for key, items in sections.items():
+        out.append(
+            r"\section{"
+            + (
+                "Professional Experience"
+                if key == "employment_history"
+                else key.replace("_", " ").title()
+            )
+            + "}"
         )
-    q.update(row["id"], "RESUME_GENERATED", resume=str(path))
-    return path, c, m.revision
+        if key == "technical_skills":
+            groups = c.technical_skills.splitlines()
+            groups.sort(
+                key=lambda x: -len(words(x) & words(job.title + " " + job.description))
+            )
+            for line in groups:
+                name, sep, detail = line.partition(":")
+                out.append(
+                    (
+                        r"\textbf{" + escape(name) + ":} " + escape(detail)
+                        if sep
+                        else escape(name)
+                    )
+                    + r"\par"
+                )
+            continue
+        in_list = False
+        for line in "\n".join(items).splitlines():
+            if not line.strip():
+                continue
+            bullet = line.startswith(("•", "- "))
+            if bullet and not in_list:
+                out.append(r"\begin{itemize}")
+                in_list = True
+            if (
+                in_list
+                and not bullet
+                and not re.search(r"\s{3,}|\b20\d\d\s*[–-]", line)
+                and not line.endswith(":")
+            ):
+                out[-1] += " " + escape(line)
+                continue
+            if in_list and not bullet:
+                out.append(r"\end{itemize}")
+                in_list = False
+            if bullet:
+                out.append(r"\item " + escape(line[1:].strip()))
+            else:
+                cols = re.split(r"\s{3,}", line, maxsplit=1)
+                out.append(
+                    (
+                        r"\textbf{" + escape(cols[0]) + r"}\hfill " + escape(cols[1])
+                        if len(cols) == 2
+                        else escape(line)
+                    )
+                    + r"\par"
+                )
+        if in_list:
+            out.append(r"\end{itemize}")
+    return "\n".join(out)

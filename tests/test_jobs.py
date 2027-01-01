@@ -112,3 +112,50 @@ def test_history(tmp_path):
     q.command("start")
     assert not q.claim()
     assert {j["status"] for j in q.rows()} == {"ALREADY_APPLIED", "SUBMISSION_UNKNOWN"}
+
+
+def test_tracker_aliases_and_diagnostics(tmp_path):
+    from openpyxl import Workbook
+    from io import BytesIO
+
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["Weekly tracker"])
+    sheet.append(
+        ["Company Name", "Job Role", "Req ID", "Apply Link", "Job Description (JD)"]
+    )
+    for i in range(52):
+        sheet.append(["Example", "Developer", i, "Apply", "Python"])
+        sheet.cell(i + 3, 4).hyperlink = f"https://example.org/jobs/{i}"
+        sheet.cell(i + 3, 3).number_format = "000"
+    sheet.append(["Example", "Developer", None, "Apply", None])
+    out = BytesIO()
+    book.save(out)
+    rows = tracker(out.getvalue())
+    assert rows[0]["job_id"] == "000"
+    result = Queue(tmp_path).add(rows)
+    assert result["added"] == 52
+    assert result["issues"] == {"Missing or invalid job_id, description": [55]}
+
+
+def test_compact_layout(tmp_path, monkeypatch):
+    import hashlib
+    import pymupdf
+    from careerconnect import resume
+
+    store, q, row, job = setup_job(tmp_path)
+    c = store.verified_candidate()
+    c.achievements = "• Verified achievement"
+    c.professional_urls = "https://example.org/profile"
+    source = resume.COMPACT + "\nTemplate-only claim\\input{not_allowed}"
+    monkeypatch.setattr(
+        resume, "COMPACT_SIGNATURE", hashlib.sha256(resume.COMPACT.encode()).hexdigest()
+    )
+    store.save(
+        1, c, True, dict(pdf=b"original", source="text", template=source.encode())
+    )
+    path, _, _ = resume.generate(store, q, row, job)
+    with pymupdf.open(path) as doc:
+        assert len(doc) == 1
+        assert "Verified achievement" in doc[0].get_text()
+        assert "Template-only" not in doc[0].get_text()

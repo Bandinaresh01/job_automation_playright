@@ -21,6 +21,7 @@ class Candidate(BaseModel):
     email: str = ""
     phone: str = ""
     location: str = ""
+    achievements: str = ""
     education: str = ""
     technical_skills: str = ""
     projects: str = ""
@@ -54,6 +55,7 @@ class Candidate(BaseModel):
 
 
 SECTIONS = {
+    "achievements": "achievements",
     "education": "education",
     "academic qualifications": "education",
     "skills": "technical_skills",
@@ -78,6 +80,13 @@ def extract(data: bytes):
         with pymupdf.open(stream=data, filetype="pdf") as doc:
             if doc.needs_pass or not 1 <= len(doc) <= 20:
                 raise ValueError
+            first = doc[0]
+            links = [
+                link["uri"]
+                for link in first.get_links()
+                if link.get("uri", "").startswith(("https://", "http://"))
+                and link["from"].y0 < first.rect.height * 0.15
+            ]
             text = "\n".join(page.get_text(sort=True) for page in doc).strip()
     except (RuntimeError, ValueError):
         raise ValueError("Use a readable, unlocked PDF of 1–20 pages.") from None
@@ -100,7 +109,16 @@ def extract(data: bytes):
         match = re.search(pattern, "\n".join(lines[:7]))
         if match:
             values[key] = match.group(1) if key == "location" else match.group()
-    values["professional_urls"] = "\n".join(re.findall(r"https?://[^\s|]+", text))
+    if not values.get("location"):
+        for line in lines[:4]:
+            if "|" in line and re.fullmatch(
+                r"[A-Za-z .'-]+, *[A-Za-z .'-]+", line.split("|")[0].strip()
+            ):
+                values["location"] = line.split("|")[0].strip()
+                break
+    values["professional_urls"] = "\n".join(
+        dict.fromkeys(links + re.findall(r"https?://[^\s|]+", text))
+    )
     section = None
     for line in lines:
         heading, _, rest = line.partition(":")

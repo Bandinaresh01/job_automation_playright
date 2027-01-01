@@ -120,7 +120,20 @@ def create(directory=None):
         try:
             data = request.state.payload
             if action == "import":
-                return q.add(tracker(data))
+                if q.state() == "running":
+                    raise HTTPException(
+                        409, "Pause the worker before importing a tracker."
+                    )
+                try:
+                    rows = tracker(data)
+                except Exception:
+                    raise HTTPException(
+                        422,
+                        "Check the first sheet for duplicate headers or an invalid .xlsx file.",
+                    ) from None
+                if not rows:
+                    raise HTTPException(422, "No job rows found on the first sheet.")
+                return q.add(rows)
             if action == "add":
                 return q.add([data])
             if action in ("start", "stop", "pause", "resume", "retry"):

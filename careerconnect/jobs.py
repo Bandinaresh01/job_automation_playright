@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import pandas as pd
+from openpyxl import load_workbook
+from pydantic import ValidationError
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter
 
 
@@ -53,9 +55,6 @@ def tracker(data):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         if sum(i.file_size for i in z.infolist()) > 25000000:
             raise ValueError("Too large")
-    frame = pd.read_excel(
-        io.BytesIO(data), dtype=str, keep_default_na=False, engine="openpyxl"
-    )
     aliases = {
         "job_title": "title",
         "application_status": "status",
@@ -71,11 +70,73 @@ def tracker(data):
         "jobid": "job_id",
         "posting_date": "posted",
     }
-    keys = [re.sub(r"\W+", "_", s.strip().lower()) for s in frame.columns]
-    frame.columns = [aliases.get(s, s) for s in keys]
-    if frame.columns.duplicated().any():
+    aliases.update(
+        {
+            "position": "title",
+            "job_role": "title",
+            "designation": "title",
+            "jobtitle": "title",
+            "job_position": "title",
+            "organization": "company",
+            "organisation": "company",
+            "companyname": "company",
+            "req_id": "job_id",
+            "job_code": "job_id",
+            "job_requisition_id": "job_id",
+            "requisition_number": "job_id",
+            "apply_link": "url",
+            "application_link": "url",
+            "apply_url": "url",
+            "job_link": "url",
+            "official_application_url": "url",
+            "job_posting_url": "url",
+            "job_application_link": "url",
+            "full_job_description": "description",
+            "complete_job_description": "description",
+            "job_description_jd": "description",
+        }
+    )
+    book = load_workbook(io.BytesIO(data), data_only=True, keep_links=False)
+    sheet = book.worksheets[0]
+    if sheet.max_column > 300 or sheet.max_row > 50000:
         raise ValueError
-    return frame.to_dict("records")
+
+    def columns(row):
+        names = [
+            re.sub(r"[^a-z0-9]+", "_", str(cell.value or "").lower()).strip("_")
+            for cell in row
+        ]
+        return [aliases.get(n, n) for n in names]
+
+    keys = set(Job.model_fields) | {"status"}
+    header = max(
+        sheet.iter_rows(max_row=min(15, sheet.max_row)),
+        key=lambda r: len(keys.intersection(columns(r))),
+    )
+    names = columns(header)
+    if any(names.count(k) > 1 for k in keys):
+        raise ValueError("Duplicate tracker columns")
+    rows = []
+    for row in sheet.iter_rows(min_row=header[0].row + 1):
+        if all(c.value is None and not c.hyperlink for c in row):
+            continue
+        values = {"_excel_row": row[0].row}
+        for name, cell in zip(names, row):
+            if name not in keys:
+                continue
+            value = cell.value
+            if name == "url" and cell.hyperlink and cell.hyperlink.target:
+                value = cell.hyperlink.target
+            if (
+                name == "job_id"
+                and isinstance(value, int)
+                and re.fullmatch("0+", cell.number_format)
+            ):
+                value = str(value).zfill(len(cell.number_format))
+            values[name] = "" if value is None else str(value).strip()
+        rows.append(values)
+    book.close()
+    return rows
 
 
 class Queue:
@@ -110,15 +171,25 @@ class Queue:
             return [dict(r) for r in db.execute(sql, args)]
 
     def add(self, rows):
-        result = {"added": 0, "duplicates": 0, "invalid_rows": []}
+        result = {"added": 0, "duplicates": 0, "invalid_rows": [], "issues": {}}
         with self.db() as db:
             for i, row in enumerate(rows, 2):
+                i = row.get("_excel_row", i)
                 try:
                     job = Job(**row)
                     company, url = job.key()
                     if not company:
-                        raise ValueError
-                except ValueError:
+                        raise ValueError("Invalid company")
+                except ValueError as exc:
+                    if isinstance(exc, ValidationError):
+                        problems = [
+                            str(err["loc"][0]) if err["loc"] else "url (HTTPS)"
+                            for err in exc.errors()
+                        ]
+                        reason = "Missing or invalid " + ", ".join(problems)
+                    else:
+                        reason = "Check company and HTTPS application URL"
+                    result["issues"].setdefault(reason, []).append(i)
                     result["invalid_rows"].append(i)
                     continue
                 history = str(row.get("status", "")).strip().lower().replace("_", " ")
