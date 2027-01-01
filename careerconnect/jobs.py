@@ -8,8 +8,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import pandas as pd
 from openpyxl import load_workbook
-from pydantic import ValidationError
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
 
 
 class Listing(BaseModel):
@@ -40,11 +39,16 @@ class Listing(BaseModel):
 class Job(Listing):
     job_id: str = Field(min_length=1, max_length=150)
     description: str = Field(min_length=1)
+    details: dict | None = None
 
 
 def workbook(rows):
     out = io.BytesIO()
-    frame = pd.DataFrame(rows) if rows else pd.DataFrame(columns=list(Job.model_fields))
+    frame = (
+        pd.DataFrame(rows)
+        if rows
+        else pd.DataFrame(columns=[k for k in Job.model_fields if k != "details"])
+    )
     frame.map(
         lambda x: (
             "'" + x
@@ -117,7 +121,7 @@ def tracker(data):
         ]
         return [aliases.get(n, n) for n in names]
 
-    keys = set(Job.model_fields) | {
+    keys = (set(Job.model_fields) - {"details"}) | {
         "status",
         "priority",
         "notes",
@@ -151,7 +155,17 @@ def tracker(data):
             ):
                 value = str(value).zfill(len(cell.number_format))
             values[name] = "" if value is None else str(value).strip()
-        if "job_id" not in names or "description" not in names:
+        if (
+            "job_id" not in names
+            or "description" not in names
+            or (
+                values.get("url", "").startswith("https://")
+                and any(
+                    not values.get(k)
+                    for k in ("company", "title", "job_id", "description")
+                )
+            )
+        ):
             values["_lead"] = True
         rows.append(values)
     book.close()
@@ -210,15 +224,30 @@ class Queue:
                 "pending",
             ) or original.get("applied_on"):
                 raise ValueError
-            job = Job(
-                **{
-                    **original,
+            if "details" in original:
+                details = original["details"]
+                if (
+                    not details.get("ready")
+                    or data.get("checked_at") != details["checked_at"]
+                ):
+                    raise ValueError
+                job = Job(**details, details=details)
+            else:
+                job = Job(
                     **{
-                        k: data[k]
-                        for k in ("company", "title", "url", "job_id", "description")
-                    },
-                }
-            )
+                        **original,
+                        **{
+                            k: data[k]
+                            for k in (
+                                "company",
+                                "title",
+                                "url",
+                                "job_id",
+                                "description",
+                            )
+                        },
+                    }
+                )
             company, url = job.key()
             if (
                 not company
@@ -246,7 +275,18 @@ class Queue:
                 i = row.get("_excel_row", i)
                 try:
                     if row.get("_lead") and "_excel_row" in row:
-                        company, url = Listing(**row).key()
+                        from .lookup import clean
+
+                        row = (
+                            {**row, "url": clean(row["url"])} if row.get("url") else row
+                        )
+                        company, url = Listing(
+                            **{
+                                **row,
+                                "company": row.get("company") or "Link",
+                                "title": row.get("title") or "Link",
+                            }
+                        ).key()
                         if not company:
                             raise ValueError
                         n = db.execute(

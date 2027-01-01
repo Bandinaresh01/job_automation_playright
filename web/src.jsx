@@ -70,6 +70,64 @@ const colors = [
   "#987bb6",
   "#bf6255",
 ];
+function Details({ info }) {
+  if (!info) return null;
+  return (
+    <div className="mt-4 space-y-3 break-words">
+      <p className="font-semibold">{info.note}</p>
+      <dl className="grid gap-2 sm:grid-cols-2">
+        {Object.entries({
+          Company: info.company,
+          Role: info.title,
+          Location: info.location,
+          "Posting ID": info.job_id,
+          Publisher: info.publisher,
+          "Listed by / contact": info.listed_by || "Not disclosed",
+          Posted: info.posted,
+          Deadline: info.deadline,
+          Pay: info.salary,
+          Type: info.employment,
+          Workplace: info.workplace,
+          Industry: info.industry,
+          Website: info.company_site,
+          Platform: info.ats,
+          Skills: info.skills,
+          Qualifications: info.qualifications,
+          Experience: info.experience,
+          Responsibilities: info.responsibilities,
+          "Company information": info.company_info,
+        })
+          .filter(([k, v]) => v)
+          .map(([k, v]) => (
+            <div key={k}>
+              <dt className="text-xs text-gray-500">{k}</dt>
+              <dd>{String(v)}</dd>
+            </div>
+          ))}
+      </dl>
+      {info.url && (
+        <a
+          className="block underline break-all"
+          href={info.url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Listing destination · {info.url}
+        </a>
+      )}
+      {info.description && (
+        <details>
+          <summary className="cursor-pointer font-semibold">
+            Posting text
+          </summary>
+          <p className="whitespace-pre-wrap max-h-80 overflow-auto">
+            {info.description}
+          </p>
+        </details>
+      )}
+    </div>
+  );
+}
 function App() {
   const [d, set] = useState(),
     [nav, go] = useState(0),
@@ -78,6 +136,43 @@ function App() {
     [filter, choose] = useState(""),
     [id, open] = useState(null),
     [busy, wait] = useState(false);
+  const [progress, track] = useState(""),
+    [selected, selectLead] = useState(null);
+  const cancel = React.useRef(false);
+  async function checkLinks(leads) {
+    cancel.current = false;
+    wait(true);
+    let count = 0,
+      ready = 0;
+    try {
+      for (const l of leads) {
+        if (cancel.current) break;
+        track("Checking " + (count + 1) + " of " + leads.length);
+        try {
+          let response = await fetch("/api/lookup", {
+            method: "POST",
+            headers: { "X-CareerConnect": "local" },
+            body: JSON.stringify({ number: l.number }),
+          });
+          if (response.ok && (await response.json()).ready) ready++;
+        } catch {}
+        count++;
+        if (count < leads.length) await new Promise((r) => setTimeout(r, 1200));
+      }
+      tell(
+        count +
+          " checked · " +
+          ready +
+          " ready to review · " +
+          (count - ready) +
+          " on hold",
+      );
+      await load();
+    } finally {
+      track("");
+      wait(false);
+    }
+  }
   async function load() {
     try {
       set(await (await fetch("/state")).json());
@@ -99,6 +194,13 @@ function App() {
         body: data instanceof File ? data : JSON.stringify(data),
       });
       let v = await r.json();
+      if (action === "lookup" && r.ok) selectLead(v.number);
+      if (action === "import" && r.ok && v.leads) {
+        const state = await (await fetch("/state")).json();
+        set(state);
+        await checkLinks(state.leads.filter((l) => !l.details && l._excel_row));
+        return;
+      }
       tell(
         !r.ok
           ? v.detail || "Request failed"
@@ -323,11 +425,35 @@ function App() {
         )}
         {nav === 2 && (
           <div className="grid gap-5 mb-5">
+            <form className="card space-y-3" onSubmit={form("lookup")}>
+              <h2>Find a job by link</h2>
+              <p>
+                Paste the public posting URL. CareerConnect reads the listing
+                and looks for the employer’s application page.
+              </p>
+              <div className="row">
+                <input
+                  className="field flex-1"
+                  name="url"
+                  required
+                  type="url"
+                  placeholder="https://… "
+                  aria-label="Job URL"
+                />
+                <button className="btn primary" disabled={busy}>
+                  {busy && !progress ? "Checking…" : "Get job details"}
+                </button>
+              </div>
+              <small>
+                Public links only. No résumé uploads or applications during
+                lookup.
+              </small>
+            </form>
             <div className="card">
               <h2>Import tracker</h2>
               <p className="mt-2">
-                First sheet · company, title and HTTPS link. Sheets without job
-                ID or description columns go to Tracker leads.
+                A URL column is enough. Uploading a shortlist checks its public
+                links automatically. Keep this tab open.
               </p>
               {d.worker === "running" && (
                 <p>Pause the worker to import and review your jobs.</p>
@@ -350,79 +476,112 @@ function App() {
             </div>
             {d.leads.length > 0 && (
               <section className="card">
-                <h2>Tracker leads ({d.leads.length})</h2>
+                <div className="row justify-between">
+                  <h2>Tracker leads ({d.leads.length})</h2>
+                  {progress ? (
+                    <button
+                      className="btn"
+                      onClick={() => (cancel.current = true)}
+                    >
+                      {progress} · Stop after this link
+                    </button>
+                  ) : (
+                    <button
+                      className="btn"
+                      disabled={busy}
+                      onClick={() =>
+                        checkLinks(d.leads.filter((l) => !l.details?.ready))
+                      }
+                    >
+                      Check remaining links
+                    </button>
+                  )}
+                </div>
                 <p className="my-3">
-                  Saved for review only. Verify the original employer posting
-                  before queueing. Priority and dates come from your
-                  spreadsheet.
+                  {d.leads.filter((l) => l.details?.ready).length} ready for
+                  review. Confirm the employer and application history before
+                  queueing.
                 </p>
-                {d.leads.map((l) => (
-                  <details key={l.number} className="border-t py-3">
-                    <summary className="cursor-pointer">
-                      <b>
-                        {l.company} · {l.title}
-                      </b>{" "}
-                      — {l.location} · {l.priority}{" "}
-                      <small>Excel row {l._excel_row}</small>
-                    </summary>
-                    <p className="mt-2">
-                      {[l.category, l.posted, l.status, l.eligibility, l.notes]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                    <a
-                      href={l.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline break-all"
-                    >
-                      Source · {l.url}
-                    </a>
-                    <form
-                      className="grid gap-3 mt-4"
-                      onSubmit={form("complete")}
-                    >
-                      <input type="hidden" name="number" value={l.number} />
-                      {["company", "title", "job_id", "url"].map((k) => (
-                        <label key={k}>
-                          {k === "url"
-                            ? "Official employer application URL"
-                            : title(k)}
-                          <input
-                            name={k}
-                            className="field block w-full"
-                            required
-                            defaultValue={
-                              k === "url" &&
-                              /^(www\.)?(hirastra.com|careersat.tech)$/.test(
-                                new URL(l.url).hostname,
-                              )
-                                ? ""
-                                : l[k] || ""
-                            }
-                          />
-                        </label>
-                      ))}
-                      <textarea
-                        className="field"
-                        required
-                        name="description"
-                        defaultValue={l.description || ""}
-                        placeholder="Full employer job description"
-                      />
-                      <label>
-                        <input type="checkbox" name="checked" required /> I
-                        verified this opening and have not applied.
-                      </label>
-                      <button
-                        className="btn primary"
-                        disabled={busy || d.worker === "running"}
+                {[...d.leads]
+                  .sort(
+                    (a, b) =>
+                      Number(b.number === selected) -
+                        Number(a.number === selected) ||
+                      Number(!!b.details?.ready) - Number(!!a.details?.ready),
+                  )
+                  .map((l) => {
+                    const info = l.details;
+                    return (
+                      <details
+                        key={l.number + "-" + (selected === l.number)}
+                        open={selected === l.number || undefined}
+                        className="border-t py-3"
                       >
-                        Add verified posting to queue
-                      </button>
-                    </form>
-                  </details>
-                ))}
+                        <summary className="cursor-pointer">
+                          <b>
+                            {info?.company ||
+                              l.company ||
+                              new URL(l.url).hostname}{" "}
+                            · {info?.title || l.title || "Posting"}
+                          </b>{" "}
+                          {l.priority}{" "}
+                          <small>
+                            {l._excel_row ? "Row " + l._excel_row + " · " : ""}
+                            {info?.ready
+                              ? "Ready to review"
+                              : info?.note || "Unchecked"}
+                          </small>
+                        </summary>
+                        <p className="mt-2">
+                          {[
+                            l.category,
+                            l.posted,
+                            l.status,
+                            l.eligibility,
+                            l.notes,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
+                        <a
+                          href={l.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="underline break-all"
+                        >
+                          Source · {l.url}
+                        </a>
+                        <Details info={info} />
+                        <div className="row mt-4">
+                          <button
+                            disabled={busy}
+                            className="btn"
+                            onClick={() => act("lookup", { number: l.number })}
+                          >
+                            {info ? "Refresh listing" : "Get details"}
+                          </button>
+                          {info?.ready && (
+                            <button
+                              disabled={busy || d.worker === "running"}
+                              className="btn primary"
+                              onClick={() =>
+                                confirm(
+                                  "I verified this opening and have not applied. Add it to the queue?",
+                                ) &&
+                                act("complete", {
+                                  number: l.number,
+                                  checked_at: info.checked_at,
+                                  checked: "on",
+                                })
+                              }
+                            >
+                              Confirm and queue
+                            </button>
+                          )}
+                        </div>
+                      </details>
+                    );
+                  })}
               </section>
             )}
             <form className="card space-y-4" onSubmit={form("discover")}>
@@ -447,30 +606,6 @@ function App() {
                 Imports full descriptions and prioritizes junior roles. Pause
                 the worker before importing for review.
               </small>
-            </form>
-            <form
-              className="card grid gap-3 md:grid-cols-2"
-              onSubmit={form("add")}
-            >
-              <h2 className="col-span-full">Add a posting</h2>
-              {["company", "title", "job_id", "location", "url"].map((k) => (
-                <input
-                  key={k}
-                  required={k !== "location"}
-                  className="field"
-                  placeholder={title(k)}
-                  name={k}
-                />
-              ))}
-              <textarea
-                className="field col-span-full"
-                name="description"
-                required
-                placeholder="Complete job description"
-              />
-              <button disabled={busy} className="btn primary">
-                Add to queue
-              </button>
             </form>
           </div>
         )}
@@ -722,6 +857,7 @@ function App() {
                     <p>{v.join(" · ")}</p>
                   </section>
                 ))}
+              <Details info={j.details} />
               <h2>Full description</h2>
               <p className="whitespace-pre-wrap">{j.description}</p>
             </article>

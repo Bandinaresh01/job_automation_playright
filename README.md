@@ -23,7 +23,7 @@ python -m uvicorn careerconnect.dashboard:create --factory --host 127.0.0.1 --po
 
 Open [the dashboard](http://127.0.0.1:8765/dashboard). Use one local server, without reload or multiple Uvicorn workers. If another profile server uses port 8765, stop it first. Select Candidate profile to inspect your current revision. Return to /dashboard after saving. Do not reimport just to upgrade. The profile database remains in the same local directory.
 
-1. Open Job discovery and download the blank tracker, or add one posting manually. Enter the full job description and use the exact official application link. Check the URL, requisition and history. Import existing history before starting the worker. Applied entries are held out of processing.
+1. Open Job discovery, paste one public HTTPS posting URL and click Get job details. You can also upload a spreadsheet containing only a url column. Check the URL, requisition and history. Import existing history before starting the worker. Applied entries are held out of processing.
 2. With no permissions file, Start worker analyzes postings and builds PDFs locally. Inspect Manual review, Customized resumes and the job detail panel. A PDF is not an application. Older artifacts stay available. Unsupported templates, unreadable documents and page overflow require correction. Separate projects and internships with blank lines. The layout in careerconnect/resume.py is a fallback, not a reconstruction of a personal template.
 3. Check ambiguous fields yourself. Include salary currency and period, joining date or notice units, and the country for work authorization. The application never infers legal eligibility from a short answer.
 4. The SQLite stores, PDF and JSON artifacts, browser session and confirmation screenshots are under %LOCALAPPDATA%\CareerConnect. These are local, unencrypted files. Never expose this unauthenticated service to a network.
@@ -159,7 +159,7 @@ The latest verified SQLite revision supplies the four contact fields and matchin
 See [profile storage and privacy](phase2/README.md).
 
 ## Phase 3 • Job storage
-Excel → validated HTTPS postings → SQLite unique employer/requisition and normalized URL → atomic claim. The dashboard exports blank headers. Required columns are company, title, job_id, description and url. Use text IDs. Recovery pauses unfinished work and quarantines uncertain submissions. Run python -m pytest tests/test_jobs.py.
+Excel → validated HTTPS postings → SQLite unique employer/requisition and normalized URL → atomic claim. The dashboard exports blank headers. For direct queue imports use company, title, job_id, description and url. A URL alone starts a lookup instead. Use text IDs. Recovery pauses unfinished work and quarantines uncertain submissions. Run python -m pytest tests/test_jobs.py.
 
 ## Phase 4 • Tailoring
 Full description → grouped sentences and skill overlap → verified lines sorted by relevance → JSON and a one-page PDF in the local data folder. Original files remain immutable. Install TeX Live with pdflatex, geometry and T1 fonts on PATH. Only the audited layouts in careerconnect/resume.py are executable. Other templates stop for review. The score measures profile skill overlap, not eligibility. Check dates and grouped lines before use.
@@ -178,12 +178,26 @@ Enter an employer's documented board slug for Greenhouse, Lever or Ashby. Use on
 
 ## Troubleshooting Excel and compact A4 imports
 
-Pause before uploading a tracker. Use the first sheet and put headers within its first 15 rows. Required fields are company, title, job_id, url and description. The importer recognizes common aliases such as Company Name, Job Role, Req ID, Apply Link and Job Description (JD). Native Excel hyperlinks are supported. Use a complete HTTPS application URL and a real job description. Do not fill missing IDs with invented numbers. The banner groups problems by field and lists example spreadsheet row numbers. Correct those cells and select the same workbook again.
+Pause before uploading a tracker. Use the first sheet and put headers within its first 15 rows. Only the url column is needed to look up leads. The importer recognizes common aliases such as Company Name, Job Role, Req ID, Apply Link and Job Description (JD). Native Excel hyperlinks are supported. Use a complete HTTPS application URL and a real job description. Do not fill missing IDs with invented numbers. The banner groups problems by field and lists example spreadsheet row numbers. Correct those cells and select the same workbook again.
 
 For the supported 10pt A4 layout, import the original PDF together with the matching .tex file. The app recognizes the preamble and uses a built-in format with the same margins, header and section rules. The uploaded body is never executed or used as qualification evidence. The PDF supplies draft facts, including suggested header links, location and achievements. Review the fields. Reimporting creates a fresh draft and resets preferences. Save a verified revision before trying a single posting. Check that lmodern, microtype, titlesec, enumitem, tabularx and hyperref are installed in TeX Live.
 
-### Import a shortlist without employer IDs or full job descriptions
+### Link-only discovery
 
-Pause the worker and select the original workbook in Job discovery. If either required column is absent, the app saves listings with company, title and HTTPS URL in **Tracker leads**. It reads City, Date, Link Token (from Claude Tab), Notes / Matching Skills and priority as spreadsheet information. The tracker number and matching notes never substitute for a requisition ID or job description. Importing the same link again does not duplicate the lead.
+Paste a public HTTPS posting into Job discovery → Get job details. CareerConnect reads public pages and supported job feeds, extracts JobPosting data and follows an unambiguous employer link from supported listing sites. It records the employer, published role, posting ID, description, location, relevant dates, pay and listed contact when disclosed. A board or company name does not establish a recruiter’s identity. Some IDs are ATS posting IDs. The review screen identifies the source.
 
-Expand one lead. Check availability and eligibility on the employer site and confirm your application history. Enter the employer requisition ID, official application URL and full posting text, then confirm to queue just that job. This does not authorize submission. Leads are counted under Discovered but excluded from pending jobs and the queue export.
+For a batch, pause the worker and upload the first sheet with a url column. Keep the dashboard open during sequential public lookups. Stop after this link interrupts the batch after the current lookup. Existing tracker users can choose Check remaining links without uploading the workbook again. The app stores results in local SQLite. It does not send your profile, résumé or browser cookies during lookup. Only use permitted public URLs. Do not paste signed links, credentials or private URLs. The HTTP client uses the configured HTTPS proxy if present.
+
+Review the returned listing, employer destination and previous applications. Confirm and queue queues one posting. Lookup never authorizes submission. Closed, restricted, ambiguous or incomplete listings stay on hold. Refresh a listing to check it again. Some dynamic career sites and login-only job boards cannot be read. Existing completed tracker rows still follow the direct queue import process.
+
+### Updating an existing Windows installation
+
+Stop the server with Ctrl+C. In the activated environment on application-workflow run
+
+```powershell
+git pull --ff-only origin application-workflow
+python -m pip install -r requirements.txt
+python -m uvicorn careerconnect.dashboard:create --factory --host 127.0.0.1 --port 8765 --no-access-log
+```
+
+Refresh /dashboard with Ctrl+F5. Run python -m pytest tests/test_lookup.py tests/test_dashboard.py to check the feature with local fixtures.

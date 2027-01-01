@@ -125,6 +125,15 @@ def create(directory=None):
             raise HTTPException(403)
         try:
             data = request.state.payload
+            if action == "lookup":
+                from .lookup import enrich
+
+                try:
+                    return enrich(q, data)
+                except (KeyError, TypeError, ValueError):
+                    raise HTTPException(
+                        422, "Use a public HTTPS posting link without login tokens."
+                    ) from None
             if action == "import":
                 if q.state() == "running":
                     raise HTTPException(
