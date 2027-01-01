@@ -1,0 +1,26 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local sensitive data
+.env
+data/browser_profile/
+data/resumes/
+*.sqlite
+*.db
+
+# IDE / OS
+.vscode/
+.DS_Store
+
+# Test files
+tests/fixtures/*.pdf
+
+.kilo/
+.venv/
+.env
+private/
+*.pdf
+*.sqlite3
