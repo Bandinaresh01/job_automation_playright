@@ -73,6 +73,12 @@ def create(directory=None):
             jobs.append({**data, **row})
         return dict(
             jobs=jobs,
+            leads=[
+                {**json.loads(r["payload"]), "number": r["id"]}
+                for r in q.rows(
+                    "select id,payload from leads where job is null order by id"
+                )
+            ],
             worker=q.state(),
             profile=latest.revision if latest and latest.verified else None,
             logs=q.rows("select * from events order by id desc limit 250"),
@@ -134,6 +140,20 @@ def create(directory=None):
                 if not rows:
                     raise HTTPException(422, "No job rows found on the first sheet.")
                 return q.add(rows)
+            if action == "complete":
+                import sqlite3
+
+                try:
+                    return q.complete(int(data["number"]), data)
+                except sqlite3.IntegrityError:
+                    raise HTTPException(
+                        409, "That job ID or URL is already queued."
+                    ) from None
+                except ValueError:
+                    raise HTTPException(
+                        422,
+                        "Pause the worker and check posting history, official URL, job ID and description.",
+                    ) from None
             if action == "add":
                 return q.add([data])
             if action in ("start", "stop", "pause", "resume", "retry"):

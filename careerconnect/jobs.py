@@ -1,4 +1,5 @@
 import io
+import json
 import re
 import sqlite3
 import zipfile
@@ -11,13 +12,11 @@ from pydantic import ValidationError
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter
 
 
-class Job(BaseModel):
+class Listing(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, str_max_length=100000)
     company: str = Field(min_length=1, max_length=150)
     title: str = Field(min_length=1, max_length=200)
-    job_id: str = Field(min_length=1, max_length=150)
     url: str
-    description: str = Field(min_length=1)
     location: str = ""
     posted: str = ""
     ats: str = "Generic"
@@ -36,6 +35,11 @@ class Job(BaseModel):
         return re.sub(r"[\W_]+", "", self.company.casefold()), u.netloc + re.sub(
             "/apply$", "", u.path.rstrip("/")
         ) + "?" + query
+
+
+class Job(Listing):
+    job_id: str = Field(min_length=1, max_length=150)
+    description: str = Field(min_length=1)
 
 
 def workbook(rows):
@@ -85,6 +89,11 @@ def tracker(data):
             "job_requisition_id": "job_id",
             "requisition_number": "job_id",
             "apply_link": "url",
+            "link_token_from_claude_tab": "url",
+            "city": "location",
+            "date": "posted",
+            "notes_matching_skills": "notes",
+            "experience_eligibility": "eligibility",
             "application_link": "url",
             "apply_url": "url",
             "job_link": "url",
@@ -108,7 +117,15 @@ def tracker(data):
         ]
         return [aliases.get(n, n) for n in names]
 
-    keys = set(Job.model_fields) | {"status"}
+    keys = set(Job.model_fields) | {
+        "status",
+        "priority",
+        "notes",
+        "fit",
+        "category",
+        "eligibility",
+        "applied_on",
+    }
     header = max(
         sheet.iter_rows(max_row=min(15, sheet.max_row)),
         key=lambda r: len(keys.intersection(columns(r))),
@@ -134,6 +151,8 @@ def tracker(data):
             ):
                 value = str(value).zfill(len(cell.number_format))
             values[name] = "" if value is None else str(value).strip()
+        if "job_id" not in names or "description" not in names:
+            values["_lead"] = True
         rows.append(values)
     book.close()
     return rows
@@ -145,6 +164,7 @@ class Queue:
         self.path = root / "jobs.sqlite3"
         with self.db() as db:
             db.executescript("""
+            CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY,link TEXT UNIQUE,payload TEXT,job INTEGER);
             CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, employer TEXT, req TEXT, link TEXT UNIQUE, payload TEXT,
             status TEXT DEFAULT 'PENDING', attempts INTEGER DEFAULT 0, note TEXT DEFAULT '', analysis TEXT DEFAULT '{}',
             resume TEXT, revision INTEGER, receipt TEXT, evidence TEXT, submitted TEXT, UNIQUE(employer,req));
@@ -170,12 +190,71 @@ class Queue:
         with self.db() as db:
             return [dict(r) for r in db.execute(sql, args)]
 
+    def complete(self, number, data):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            lead = db.execute(
+                "select payload from leads where id=? and job is null", (number,)
+            ).fetchone()
+            if (
+                not lead
+                or db.execute("select state from control").fetchone()[0] == "running"
+            ):
+                raise ValueError
+            original = json.loads(lead[0])
+            if original.get("status", "").casefold() not in (
+                "",
+                "not applied",
+                "new",
+                "open",
+                "pending",
+            ) or original.get("applied_on"):
+                raise ValueError
+            job = Job(
+                **{
+                    **original,
+                    **{
+                        k: data[k]
+                        for k in ("company", "title", "url", "job_id", "description")
+                    },
+                }
+            )
+            company, url = job.key()
+            if (
+                not company
+                or data.get("checked") != "on"
+                or url.split("/")[0] in {"hirastra.com", "careersat.tech"}
+            ):
+                raise ValueError
+            cursor = db.execute(
+                "insert into jobs(employer,req,link,payload) values(?,?,?,?)",
+                (company, job.job_id.casefold(), url, job.model_dump_json()),
+            )
+            db.execute("update leads set job=? where id=?", (cursor.lastrowid, number))
+        return {"message": "Posting added to the queue."}
+
     def add(self, rows):
-        result = {"added": 0, "duplicates": 0, "invalid_rows": [], "issues": {}}
+        result = {
+            "leads": 0,
+            "added": 0,
+            "duplicates": 0,
+            "invalid_rows": [],
+            "issues": {},
+        }
         with self.db() as db:
             for i, row in enumerate(rows, 2):
                 i = row.get("_excel_row", i)
                 try:
+                    if row.get("_lead") and "_excel_row" in row:
+                        company, url = Listing(**row).key()
+                        if not company:
+                            raise ValueError
+                        n = db.execute(
+                            "insert or ignore into leads(link,payload) select ?,? where not exists(select 1 from jobs where link=?)",
+                            (url, json.dumps(row), url),
+                        ).rowcount
+                        result["leads" if n else "duplicates"] += 1
+                        continue
                     job = Job(**row)
                     company, url = job.key()
                     if not company:

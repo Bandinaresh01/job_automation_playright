@@ -103,11 +103,23 @@ function App() {
         !r.ok
           ? v.detail || "Request failed"
           : v.added != null
-            ? v.added +
-              " added · " +
+            ? (v.leads ? v.leads + " saved in Tracker leads · " : "") +
+              v.added +
+              " queued or recorded · " +
               v.duplicates +
-              " duplicates · " + v.invalid_rows.length + " invalid. " +
-              Object.entries(v.issues || {}).map(([reason, rows])=>reason+" (rows "+rows.slice(0,5).join(", ")+(rows.length>5?" … +"+(rows.length-5):"") +")").join(" · ")
+              " duplicates · " +
+              v.invalid_rows.length +
+              " invalid. " +
+              Object.entries(v.issues || {})
+                .map(
+                  ([reason, rows]) =>
+                    reason +
+                    " (rows " +
+                    rows.slice(0, 5).join(", ") +
+                    (rows.length > 5 ? " … +" + (rows.length - 5) : "") +
+                    ")",
+                )
+                .join(" · ")
             : v.message ||
               (v.changed != null ? v.changed + " updated" : "Saved"),
       );
@@ -124,7 +136,7 @@ function App() {
     current = d.artifacts.find((a) => a.job === id);
   let count = (...s) => jobs.filter((x) => s.includes(x.status)).length;
   let stats = [
-    ["Discovered", jobs.length, BriefcaseBusiness],
+    ["Discovered", jobs.length + d.leads.length, BriefcaseBusiness],
     [
       "Eligible",
       jobs.filter((j) => j.analysis.eligible === true).length,
@@ -313,20 +325,106 @@ function App() {
           <div className="grid gap-5 mb-5">
             <div className="card">
               <h2>Import tracker</h2>
-              <p className="mt-2">First sheet · company, title, job_id, url (HTTPS), description</p>
-              {d.worker==="running" && <p>Pause the worker to import and review your jobs.</p>}
+              <p className="mt-2">
+                First sheet · company, title and HTTPS link. Sheets without job
+                ID or description columns go to Tracker leads.
+              </p>
+              {d.worker === "running" && (
+                <p>Pause the worker to import and review your jobs.</p>
+              )}
               <div className="row mt-4">
                 <input
                   type="file"
                   accept=".xlsx"
-                  disabled={busy || d.worker==="running"}
-                  onChange={e=>{const file=e.target.files[0]; e.target.value=""; if(file)act("import",file)}}
+                  disabled={busy || d.worker === "running"}
+                  onChange={(e) => {
+                    const file = e.target.files[0];
+                    e.target.value = "";
+                    if (file) act("import", file);
+                  }}
                 />
                 <a className="btn" href="/excel/template">
                   Blank template
                 </a>
               </div>
             </div>
+            {d.leads.length > 0 && (
+              <section className="card">
+                <h2>Tracker leads ({d.leads.length})</h2>
+                <p className="my-3">
+                  Saved for review only. Verify the original employer posting
+                  before queueing. Priority and dates come from your
+                  spreadsheet.
+                </p>
+                {d.leads.map((l) => (
+                  <details key={l.number} className="border-t py-3">
+                    <summary className="cursor-pointer">
+                      <b>
+                        {l.company} · {l.title}
+                      </b>{" "}
+                      — {l.location} · {l.priority}{" "}
+                      <small>Excel row {l._excel_row}</small>
+                    </summary>
+                    <p className="mt-2">
+                      {[l.category, l.posted, l.status, l.eligibility, l.notes]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                    <a
+                      href={l.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline break-all"
+                    >
+                      Source · {l.url}
+                    </a>
+                    <form
+                      className="grid gap-3 mt-4"
+                      onSubmit={form("complete")}
+                    >
+                      <input type="hidden" name="number" value={l.number} />
+                      {["company", "title", "job_id", "url"].map((k) => (
+                        <label key={k}>
+                          {k === "url"
+                            ? "Official employer application URL"
+                            : title(k)}
+                          <input
+                            name={k}
+                            className="field block w-full"
+                            required
+                            defaultValue={
+                              k === "url" &&
+                              /^(www\.)?(hirastra.com|careersat.tech)$/.test(
+                                new URL(l.url).hostname,
+                              )
+                                ? ""
+                                : l[k] || ""
+                            }
+                          />
+                        </label>
+                      ))}
+                      <textarea
+                        className="field"
+                        required
+                        name="description"
+                        defaultValue={l.description || ""}
+                        placeholder="Full employer job description"
+                      />
+                      <label>
+                        <input type="checkbox" name="checked" required /> I
+                        verified this opening and have not applied.
+                      </label>
+                      <button
+                        className="btn primary"
+                        disabled={busy || d.worker === "running"}
+                      >
+                        Add verified posting to queue
+                      </button>
+                    </form>
+                  </details>
+                ))}
+              </section>
+            )}
             <form className="card space-y-4" onSubmit={form("discover")}>
               <h2>Search an official job board</h2>
               <div className="row">
@@ -416,7 +514,12 @@ function App() {
               <div className="text-center py-10">
                 <BriefcaseBusiness className="mx-auto mb-4 text-emerald-700" />
                 <h2>
-                  {jobs.length ? "No matching jobs" : "Your queue is empty"}
+                  {jobs.length
+                    ? "No matching jobs"
+                    : d.leads.length
+                      ? d.leads.length +
+                        " tracker leads await review in Job discovery"
+                      : "Your queue is empty"}
                 </h2>
                 <button className="btn mt-4" onClick={() => jump(2)}>
                   Job discovery <ArrowUpRight size={15} />

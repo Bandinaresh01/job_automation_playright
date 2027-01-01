@@ -159,3 +159,65 @@ def test_compact_layout(tmp_path, monkeypatch):
         assert len(doc) == 1
         assert "Verified achievement" in doc[0].get_text()
         assert "Template-only" not in doc[0].get_text()
+
+
+def test_lead_review(tmp_path):
+    from io import BytesIO
+    from openpyxl import Workbook
+    import pytest
+
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["Tracker"])
+    sheet.append(["Notes"])
+    sheet.append(
+        [
+            "#",
+            "Job Title",
+            "Company",
+            "City",
+            "Link Token (from Claude Tab)",
+            "Notes / Matching Skills",
+            "Status",
+        ]
+    )
+    sheet.append(
+        [
+            1,
+            "Developer",
+            "Example",
+            "City",
+            "https://example.org/1",
+            "Python",
+            "Not Applied",
+        ]
+    )
+    sheet.append(
+        [
+            2,
+            "Developer",
+            "Example",
+            "City",
+            "https://example.org/2",
+            "Python",
+            "Applied",
+        ]
+    )
+    out = BytesIO()
+    book.save(out)
+    q = Queue(tmp_path)
+    data = tracker(out.getvalue())
+    assert q.add(data)["leads"] == 2
+    assert q.add(data)["duplicates"] == 2
+    q.command("start")
+    assert not q.claim()
+    verified = dict(sample(), checked="on")
+    with pytest.raises(ValueError):
+        q.complete(1, verified)
+    q.command("pause")
+    with pytest.raises(ValueError):
+        q.complete(2, verified)
+    q.complete(1, verified)
+    assert len(q.rows()) == 1
+    assert q.add(data)["duplicates"] == 2
+    assert len(q.rows("select * from leads where job is null")) == 1
