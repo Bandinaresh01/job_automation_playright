@@ -47,3 +47,7 @@ Tests run headless by default. Set $env:CC_HEADED = "1" for visible tests. CC_CH
 ## Verification record
 
 Python 3.12 on Linux with system Chromium passed all seven tests both headed (virtual display) and headless. The interactive CLI also produced a matching test receipt using the generated fixture. Tests cover an approved upload, declining without a POST, missing and incorrect receipts, malformed PDFs and size limits. Windows, a personal resume and live ATS behavior remain unverified. Phase 1 is a transport proof only. No actual applications have been submitted.
+
+## Phase 2 • Private candidate review
+
+The independent phase2 folder can run beside another Phase 1 implementation. It does not alter browser sessions or submit applications. [Windows setup and verification](phase2/README.md).

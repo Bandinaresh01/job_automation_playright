@@ -10,3 +10,5 @@ browser-profile/
 *.log
 *.xlsx
 *.json
+*.tex
+*.db-*

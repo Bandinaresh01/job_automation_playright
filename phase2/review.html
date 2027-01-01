@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CareerConnect · Candidate profile</title>
+<style>
+body{max-width:1050px;margin:auto;padding:4%;font:16px/1.5 system-ui;background:#f4f7fa;color:#162c40}
+section,details{background:white;padding:22px;border:1px solid #dae3ea;border-radius:14px;margin-bottom:18px}
+main{display:grid;grid-template-columns:1fr 1.2fr;gap:20px;align-items:start}
+label{display:block;font-weight:600;margin:12px 0}textarea,input,button{font:inherit}
+textarea{display:block;width:100%;box-sizing:border-box;padding:8px;border:1px solid #acbac7;border-radius:6px}
+button{padding:10px 18px;border:0;border-radius:8px;background:#00685c;color:white;cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 system-ui}strong{color:#00685c}
+aside{color:#a42c16}input{max-width:100%}@media(max-width:750px){main{display:block}}
+</style>
+<strong>CareerConnect / Local profile</strong>
+<h1>Candidate profile</h1>
+{% if error %}<aside role="alert">{{ error }}</aside>{% endif %}
+{% macro controls() %}
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="revision" value="{{ row.revision if row else 0 }}">
+{% endmacro %}
+<details {{ 'open' if not row else '' }}><summary>Import a master résumé</summary>
+<p>Each import keeps the original files and starts a new draft. Previous approvals stop applying.</p>
+<form method="post" action="/import" enctype="multipart/form-data">{{ controls() }}
+<label>Résumé PDF (10 MB) <input name="pdf" type="file" accept=".pdf" required></label>
+<label>Optional LaTeX template (1 MB) <input name="tex" type="file" accept=".tex"></label>
+<button>Import for review</button></form></details>
+{% if row %}
+<strong>Revision {{ row.revision }} · {{ 'Verified' if row.verified else 'Draft' }}</strong>
+<p>Check every suggestion against the original. Leave unknowns blank. Saving without verification returns the profile to draft.</p>
+<main><section><h2>Extracted text</h2><pre>{{ row.source or 'No readable text. Enter details manually.' }}</pre></section>
+<section><h2>Review details</h2><form method="post" action="/edit" autocomplete="off">{{ controls() }}
+{% for key,value in row.fields.items() %}
+<label>{{ key.replace('_',' ').capitalize() }}{{ ' (one per line)' if key=='professional_urls' else '' }}
+<textarea name="{{ key }}" maxlength="20000" rows="{{ 4 if key in ['projects','education','employment_history','internships','technical_skills'] else 2 }}">{{ edits.get(key,value) if edits else value }}</textarea></label>
+{% endfor %}
+<label><input type="checkbox" name="approve" value="yes"> I verified these details. This does not authorize applications.</label>
+<button>Save profile</button></form></section></main>{% endif %}
+</html>
